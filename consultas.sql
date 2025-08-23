@@ -311,4 +311,140 @@ REFRESH MATERIALIZED VIEW mv_ventas_mensuales;
 -- Consultar vista materializada
 SELECT * FROM mv_ventas_mensuales ORDER BY mes;
 
+-- 2️⃣1️⃣ UPSERT DE PRODUCTO POR CÓDIGO DE BARRAS
+-- INSERT con ON CONFLICT para actualizar o insertar
+
+INSERT INTO productos (nombre, id_categoria, codigo_barras, precio_venta, cantidad_stock)
+VALUES (
+    'Café Premium Nuevo 300g', 
+    (SELECT id_categoria FROM categorias WHERE descripcion = 'Café'),
+    '7701234567999',
+    35000.00,
+    100
+)
+ON CONFLICT (codigo_barras) 
+DO UPDATE SET 
+    nombre = EXCLUDED.nombre,
+    precio_venta = EXCLUDED.precio_venta;
+
+-- 2️⃣2️⃣ RECÁLCULO DE STOCK DESCONTANDO VENTAS
+-- UPDATE con subconsulta y funciones de protección
+
+UPDATE productos 
+SET cantidad_stock = GREATEST(
+    COALESCE(cantidad_stock, 0) - COALESCE(vendidos.total_vendido, 0),
+    0
+)
+FROM (
+    SELECT 
+        id_producto,
+        SUM(cantidad) AS total_vendido
+    FROM compras_productos
+    WHERE estado = 1
+    GROUP BY id_producto
+) vendidos
+WHERE productos.id_producto = vendidos.id_producto;
+
+-- 2️⃣3️⃣ FUNCIÓN PL/PGSQL PARA TOTAL DE COMPRA
+-- Función que calcula el total de una compra específica
+
+CREATE OR REPLACE FUNCTION miscompras.fn_total_compra(p_id_compra INT)
+RETURNS NUMERIC(16,2) AS $$
+DECLARE
+    v_total NUMERIC(16,2);
+BEGIN
+    SELECT COALESCE(SUM(total), 0)
+    INTO v_total
+    FROM compras_productos
+    WHERE id_compra = p_id_compra
+      AND estado = 1;
+    
+    RETURN v_total;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Ejemplo de uso de la función
+SELECT 
+    id_compra,
+    miscompras.fn_total_compra(id_compra) AS total_calculado
+FROM compras
+LIMIT 5;
+
+-- 2️⃣4️⃣ TRIGGER PARA DESCUENTO AUTOMÁTICO DE STOCK
+-- Trigger que actualiza stock al insertar compra
+
+-- Función del trigger
+CREATE OR REPLACE FUNCTION miscompras.fn_actualizar_stock()
+RETURNS TRIGGER AS $$
+BEGIN
+    UPDATE productos
+    SET cantidad_stock = GREATEST(cantidad_stock - NEW.cantidad, 0)
+    WHERE id_producto = NEW.id_producto;
+    
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Crear el trigger
+DROP TRIGGER IF EXISTS trg_actualizar_stock ON compras_productos;
+CREATE TRIGGER trg_actualizar_stock
+    AFTER INSERT ON compras_productos
+    FOR EACH ROW
+    EXECUTE FUNCTION miscompras.fn_actualizar_stock();
+
+-- 2️⃣5️⃣ RANKING DE PRECIOS POR CATEGORÍA
+-- Posición de cada producto por precio dentro de su categoría
+
+SELECT 
+    cat.descripcion AS categoria,
+    p.nombre,
+    p.precio_venta,
+    DENSE_RANK() OVER (
+        PARTITION BY cat.id_categoria 
+        ORDER BY p.precio_venta DESC
+    ) AS posicion_precio
+FROM categorias cat
+JOIN productos p USING (id_categoria)
+WHERE p.estado = 1
+ORDER BY categoria, posicion_precio;
+
+-- 2️⃣6️⃣ ANÁLISIS TEMPORAL CON LAG
+-- Compara gastos entre compras consecutivas por cliente
+
+WITH gastos_por_dia AS (
+    SELECT 
+        co.id_cliente,
+        co.fecha::date AS dia,
+        SUM(cp.total) AS gasto_dia
+    FROM compras co
+    JOIN compras_productos cp USING (id_compra)
+    WHERE cp.estado = 1
+    GROUP BY co.id_cliente, co.fecha::date
+),
+analisis_temporal AS (
+    SELECT 
+        id_cliente,
+        dia,
+        gasto_dia,
+        LAG(gasto_dia) OVER (
+            PARTITION BY id_cliente 
+            ORDER BY dia
+        ) AS gasto_anterior,
+        gasto_dia - LAG(gasto_dia) OVER (
+            PARTITION BY id_cliente 
+            ORDER BY dia
+        ) AS delta_gasto
+    FROM gastos_por_dia
+)
+SELECT 
+    c.nombre || ' ' || c.apellidos AS cliente,
+    at.dia,
+    at.gasto_dia,
+    COALESCE(at.gasto_anterior, 0) AS gasto_anterior,
+    COALESCE(at.delta_gasto, 0) AS diferencia
+FROM analisis_temporal at
+JOIN clientes c ON at.id_cliente = c.id
+ORDER BY c.apellidos, at.dia;
+
+
 

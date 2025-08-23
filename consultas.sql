@@ -241,4 +241,74 @@ FROM productos
 WHERE estado = 1
 ORDER BY margen_porcentual DESC;
 
+-- 1️⃣6️⃣ FILTRAR CLIENTES POR DOMINIO EMAIL
+-- Expresiones regulares case-insensitive
+
+SELECT 
+    TRIM(correo_electronico) AS email,
+    CONCAT(nombre, ' ', apellidos) AS cliente
+FROM clientes
+WHERE TRIM(correo_electronico) ~* '@example\.com$'
+ORDER BY correo_electronico;
+
+-- 1️⃣7️⃣ NORMALIZACIÓN DE NOMBRES DE CLIENTES
+-- Limpieza y formato de nombres
+
+SELECT 
+    id,
+    INITCAP(TRIM(nombre)) AS nombre_normalizado,
+    INITCAP(TRIM(apellidos)) AS apellidos_normalizados,
+    TRIM(correo_electronico) AS email_limpio
+FROM clientes
+ORDER BY apellidos_normalizados, nombre_normalizado;
+
+-- 1️⃣8️⃣ PRODUCTOS CON ID PAR
+-- Filtro usando operador módulo
+
+SELECT 
+    id_producto,
+    nombre,
+    precio_venta
+FROM productos
+WHERE id_producto % 2 = 0
+  AND estado = 1
+ORDER BY id_producto;
+
+-- 1️⃣9️⃣ VISTA VENTAS POR COMPRA
+-- Creación de vista consolidada
+
+CREATE OR REPLACE VIEW ventas_por_compra AS
+SELECT 
+    co.id_compra,
+    co.id_cliente,
+    co.fecha,
+    SUM(cp.total) AS total_compra
+FROM compras co
+JOIN compras_productos cp USING (id_compra)
+WHERE cp.estado = 1
+GROUP BY co.id_compra, co.id_cliente, co.fecha;
+
+-- Consulta de la vista
+SELECT * FROM ventas_por_compra ORDER BY fecha DESC;
+
+-- 2️⃣0️⃣ VISTA MATERIALIZADA MENSUAL
+-- Vista materializada para ventas mensuales
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ventas_mensuales AS
+SELECT 
+    DATE_TRUNC('month', co.fecha) AS mes,
+    COUNT(DISTINCT co.id_compra) AS compras_mes,
+    SUM(cp.total) AS ventas_mes,
+    ROUND(AVG(cp.total), 2) AS ticket_promedio_mes
+FROM compras co
+JOIN compras_productos cp USING (id_compra)
+WHERE cp.estado = 1
+GROUP BY DATE_TRUNC('month', co.fecha);
+
+-- Refrescar vista materializada
+REFRESH MATERIALIZED VIEW mv_ventas_mensuales;
+
+-- Consultar vista materializada
+SELECT * FROM mv_ventas_mensuales ORDER BY mes;
+
 

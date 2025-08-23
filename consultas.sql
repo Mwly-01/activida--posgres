@@ -152,4 +152,93 @@ WHERE cp.estado = 1
 GROUP BY co.id_compra, co.id_cliente, c.nombre, c.apellidos, co.fecha
 ORDER BY co.id_cliente, co.fecha DESC;
 
+-- 1️⃣1️⃣ TOP 2 PRODUCTOS MÁS VENDIDOS POR CATEGORÍA
+-- Ranking de productos por categoría usando ROW_NUMBER
+
+SELECT 
+    categoria,
+    nombre,
+    unidades_vendidas,
+    ranking
+FROM (
+    SELECT 
+        cat.descripcion AS categoria,
+        p.nombre,
+        SUM(cp.cantidad) AS unidades_vendidas,
+        ROW_NUMBER() OVER (
+            PARTITION BY cat.id_categoria 
+            ORDER BY SUM(cp.cantidad) DESC
+        ) AS ranking
+    FROM categorias cat
+    JOIN productos p USING (id_categoria)
+    JOIN compras_productos cp USING (id_producto)
+    WHERE cp.estado = 1
+    GROUP BY cat.id_categoria, cat.descripcion, p.id_producto, p.nombre
+) ranked
+WHERE ranking <= 2
+ORDER BY categoria, ranking;
+
+-- 1️⃣2️⃣ VENTAS MENSUALES AGREGADAS
+-- Análisis mensual usando DATE_TRUNC
+
+SELECT 
+    DATE_TRUNC('month', co.fecha) AS mes,
+    COUNT(DISTINCT co.id_compra) AS numero_compras,
+    SUM(cp.total) AS total_ventas
+FROM compras co
+JOIN compras_productos cp USING (id_compra)
+WHERE cp.estado = 1
+GROUP BY DATE_TRUNC('month', co.fecha)
+ORDER BY mes;
+
+-- 1️⃣3️⃣ PRODUCTOS QUE NUNCA SE HAN VENDIDO
+-- Anti-join usando NOT EXISTS
+
+SELECT 
+    p.nombre,
+    p.precio_venta,
+    p.cantidad_stock
+FROM productos p
+WHERE p.estado = 1
+  AND NOT EXISTS (
+    SELECT 1
+    FROM compras_productos cp
+    WHERE cp.id_producto = p.id_producto
+      AND cp.estado = 1
+);
+
+-- 1️⃣4️⃣ CLIENTES QUE COMPRAN CAFÉ Y PAN JUNTOS
+-- Subconsulta correlacionada con EXISTS
+
+SELECT DISTINCT
+    c.id,
+    CONCAT(c.nombre, ' ', c.apellidos) AS cliente
+FROM clientes c
+JOIN compras co ON c.id = co.id_cliente
+JOIN compras_productos cp1 ON co.id_compra = cp1.id_compra
+JOIN productos p1 ON cp1.id_producto = p1.id_producto
+WHERE p1.nombre ILIKE '%café%'
+  AND cp1.estado = 1
+  AND EXISTS (
+    SELECT 1
+    FROM compras_productos cp2
+    JOIN productos p2 ON cp2.id_producto = p2.id_producto
+    WHERE cp2.id_compra = co.id_compra
+      AND p2.nombre ILIKE '%pan%'
+      AND cp2.estado = 1
+);
+
+-- 1️⃣5️⃣ MARGEN PORCENTUAL SIMULADO
+-- Estimación de margen usando operadores aritméticos
+-- (Asumiendo que el costo es 60% del precio de venta)
+
+SELECT 
+    nombre,
+    precio_venta,
+    ROUND(precio_venta * 0.6, 2) AS costo_estimado,
+    ROUND(((precio_venta - (precio_venta * 0.6)) / precio_venta) * 100, 1) AS margen_porcentual
+FROM productos
+WHERE estado = 1
+ORDER BY margen_porcentual DESC;
+
 
